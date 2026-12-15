@@ -1,0 +1,251 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#1f6f5c">
+<title>Habits</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg">
+<link rel="apple-touch-icon" href="icon-192.png">
+<style>
+  :root { --acc:#1f6f5c; --bg:#fff; --fg:#1b1b1b; --mut:#888; --line:#e6e6e6; --cell:#f2f2f2; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#121212; --fg:#eee; --mut:#999; --line:#2a2a2a; --cell:#1e1e1e; --acc:#3fae90; } }
+  * { box-sizing:border-box; }
+  body { margin:0; font:15px/1.4 system-ui, sans-serif; background:var(--bg); color:var(--fg); padding-bottom:env(safe-area-inset-bottom); }
+  header { display:flex; align-items:center; gap:8px; padding:12px; position:sticky; top:0; background:var(--bg); z-index:3; border-bottom:1px solid var(--line); }
+  header h1 { flex:1; font-size:18px; margin:0; text-align:center; }
+  button { font:inherit; background:none; border:1px solid var(--line); color:var(--fg); border-radius:8px; padding:6px 10px; cursor:pointer; }
+  button.pri { background:var(--acc); border-color:var(--acc); color:#fff; }
+  .wrap { overflow-x:auto; }
+  table { border-collapse:separate; border-spacing:2px; padding:8px; }
+  th, td { text-align:center; font-size:12px; }
+  th.name, td.name { position:sticky; left:0; background:var(--bg); text-align:left; min-width:100px; max-width:130px; padding-right:6px; font-size:14px; z-index:2; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  th.day { color:var(--mut); font-weight:500; min-width:30px; }
+  th.day.today { color:var(--acc); font-weight:700; }
+  th.day .dw { display:block; font-size:10px; }
+  td.c { width:30px; height:30px; min-width:30px; background:var(--cell); border-radius:6px; cursor:pointer; user-select:none; font-weight:600; }
+  td.c.on { background:var(--acc); color:#fff; }
+  td.c.future { opacity:.35; }
+  td.c.today { outline:2px solid var(--acc); outline-offset:-2px; }
+  td.sum { min-width:52px; font-weight:600; color:var(--acc); }
+  section { padding:4px 16px 24px; }
+  h2 { font-size:15px; margin:16px 0 8px; }
+  .rep { display:grid; gap:8px; }
+  .card { border:1px solid var(--line); border-radius:10px; padding:10px 12px; }
+  .card b { display:block; margin-bottom:4px; }
+  .bar { height:6px; background:var(--cell); border-radius:3px; overflow:hidden; margin:6px 0; }
+  .bar i { display:block; height:100%; background:var(--acc); }
+  .stats { display:flex; gap:14px; flex-wrap:wrap; color:var(--mut); font-size:13px; }
+  .stats span b { display:inline; color:var(--fg); }
+  .empty { padding:40px 16px; text-align:center; color:var(--mut); }
+  dialog { border:1px solid var(--line); border-radius:12px; background:var(--bg); color:var(--fg); width:min(92vw,360px); }
+  dialog::backdrop { background:rgba(0,0,0,.4); }
+  label { display:block; margin:10px 0 4px; font-size:13px; color:var(--mut); }
+  input, select { font:inherit; width:100%; padding:8px; border:1px solid var(--line); border-radius:8px; background:var(--bg); color:var(--fg); }
+  .row { display:flex; gap:8px; justify-content:flex-end; margin-top:16px; }
+  .list .item { display:flex; align-items:center; gap:8px; padding:8px 0; border-bottom:1px solid var(--line); }
+  .list .item span { flex:1; }
+  .list .item small { color:var(--mut); }
+  .tools { display:flex; gap:8px; flex-wrap:wrap; }
+</style>
+</head>
+<body>
+<header>
+  <button id="prev" aria-label="Previous month">‹</button>
+  <h1 id="title"></h1>
+  <button id="next" aria-label="Next month">›</button>
+</header>
+
+<div class="wrap"><table id="grid"></table></div>
+<div class="empty" id="empty" hidden>No habits yet. Tap <b>Manage habits</b> to add one.</div>
+
+<section>
+  <div class="tools">
+    <button class="pri" id="manage">Manage habits</button>
+    <button id="export">Export</button>
+    <button id="import">Import</button>
+    <input type="file" id="file" accept="application/json" hidden>
+  </div>
+  <h2>Month report</h2>
+  <div class="rep" id="report"></div>
+</section>
+
+<dialog id="dlgManage">
+  <b>Habits</b>
+  <div class="list" id="habitList"></div>
+  <label>New habit</label>
+  <input id="hName" placeholder="e.g. Read, Water (glasses)">
+  <label>Type</label>
+  <select id="hType"><option value="bool">Done / not done</option><option value="num">Number (count)</option></select>
+  <label id="goalLbl" hidden>Daily goal (optional)</label>
+  <input id="hGoal" type="number" min="0" inputmode="decimal" hidden>
+  <div class="row"><button id="close">Close</button><button class="pri" id="add">Add</button></div>
+</dialog>
+
+<dialog id="dlgNum">
+  <b id="numTitle"></b>
+  <label>Value</label>
+  <input id="numVal" type="number" min="0" step="any" inputmode="decimal">
+  <div class="row"><button id="numClear">Clear</button><button id="numCancel">Cancel</button><button class="pri" id="numSave">Save</button></div>
+</dialog>
+
+<script>
+const KEY = 'habits-v1';
+let db = load();
+let view = new Date(); view.setDate(1);
+const $ = id => document.getElementById(id);
+const pad = n => String(n).padStart(2, '0');
+const iso = d => `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`;
+const todayIso = () => iso(new Date());
+
+function load() {
+  try { const d = JSON.parse(localStorage.getItem(KEY)); if (d && d.habits && d.log) return d; } catch {}
+  return { habits: [], log: {} };
+}
+function save() { localStorage.setItem(KEY, JSON.stringify(db)); }
+function get(date, id) { return db.log[date]?.[id]; }
+function set(date, id, v) {
+  if (v === undefined || v === null || v === '' || v === false || v === 0) {
+    if (db.log[date]) { delete db.log[date][id]; if (!Object.keys(db.log[date]).length) delete db.log[date]; }
+  } else (db.log[date] ||= {})[id] = v;
+  save(); render();
+}
+const done = (h, v) => h.type === 'bool' ? !!v : (v > 0 && (!h.goal || v >= h.goal));
+
+function render() {
+  const y = view.getFullYear(), m = view.getMonth();
+  const days = new Date(y, m + 1, 0).getDate();
+  const t = todayIso();
+  $('title').textContent = view.toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
+  $('empty').hidden = db.habits.length > 0;
+  const grid = $('grid');
+  grid.hidden = !db.habits.length;
+  let html = '<tr><th class="name"></th>';
+  for (let d = 1; d <= days; d++) {
+    const dt = new Date(y, m, d), di = iso(dt);
+    html += `<th class="day${di === t ? ' today' : ''}"><span class="dw">${dt.toLocaleDateString(undefined,{weekday:'narrow'})}</span>${d}</th>`;
+  }
+  html += '<th class="sum">Total</th></tr>';
+  for (const h of db.habits) {
+    html += `<tr><td class="name" title="${esc(h.name)}">${esc(h.name)}</td>`;
+    let total = 0, cnt = 0;
+    for (let d = 1; d <= days; d++) {
+      const di = iso(new Date(y, m, d)), v = get(di, h.id);
+      const cls = ['c']; if (done(h, v)) cls.push('on'); if (di > t) cls.push('future'); if (di === t) cls.push('today');
+      if (h.type === 'bool') { if (v) cnt++; } else { total += v || 0; }
+      const txt = h.type === 'bool' ? (v ? '✓' : '') : (v ? fmt(v) : '');
+      html += `<td class="${cls.join(' ')}" data-h="${h.id}" data-d="${di}">${txt}</td>`;
+    }
+    html += `<td class="sum">${h.type === 'bool' ? cnt + '/' + days : fmt(total)}</td></tr>`;
+  }
+  grid.innerHTML = html;
+  report(y, m, days);
+  // scroll today into view
+  const td = grid.querySelector('th.today');
+  if (td && !render.scrolled) { render.scrolled = true; td.scrollIntoView({ inline: 'center', block: 'nearest' }); }
+}
+
+function report(y, m, days) {
+  const t = todayIso();
+  const end = iso(new Date(y, m, days));
+  // count only days up to today in current month
+  let elapsed = days;
+  if (end >= t) elapsed = iso(new Date(y, m, 1)) > t ? 0 : new Date().getDate();
+  $('report').innerHTML = db.habits.map(h => {
+    let doneDays = 0, total = 0, logged = 0, best = 0, run = 0;
+    for (let d = 1; d <= days; d++) {
+      const v = get(iso(new Date(y, m, d)), h.id);
+      if (done(h, v)) { doneDays++; run++; best = Math.max(best, run); } else run = 0;
+      if (h.type === 'num' && v) { total += v; logged++; }
+    }
+    const pct = elapsed ? Math.round(doneDays / elapsed * 100) : 0;
+    const extra = h.type === 'num'
+      ? `<span>Total <b>${fmt(total)}</b></span><span>Avg/day <b>${elapsed ? fmt(total / elapsed) : 0}</b></span>`
+      : '';
+    return `<div class="card"><b>${esc(h.name)}</b>
+      <div class="bar"><i style="width:${pct}%"></i></div>
+      <div class="stats"><span>Done <b>${doneDays}/${elapsed}</b> days (${pct}%)</span>${extra}
+      <span>Best streak <b>${best}</b></span><span>Current streak <b>${streak(h)}</b></span></div></div>`;
+  }).join('') || '<div class="card">Add habits to see a report.</div>';
+}
+
+function streak(h) {
+  const d = new Date(); let n = 0;
+  if (!done(h, get(iso(d), h.id))) d.setDate(d.getDate() - 1); // today not done yet doesn't break it
+  while (done(h, get(iso(d), h.id))) { n++; d.setDate(d.getDate() - 1); }
+  return n;
+}
+
+const fmt = n => Math.round(n * 100) / 100;
+const esc = s => s.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+// Cell taps
+let numCtx = null;
+$('grid').addEventListener('click', e => {
+  const c = e.target.closest('td.c'); if (!c) return;
+  const h = db.habits.find(x => x.id === c.dataset.h), d = c.dataset.d;
+  if (h.type === 'bool') return set(d, h.id, !get(d, h.id));
+  numCtx = { h, d };
+  $('numTitle').textContent = `${h.name} · ${new Date(d + 'T00:00').toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}`;
+  $('numVal').value = get(d, h.id) ?? '';
+  $('dlgNum').showModal(); $('numVal').focus();
+});
+$('numSave').onclick = () => { set(numCtx.d, numCtx.h.id, parseFloat($('numVal').value) || 0); $('dlgNum').close(); };
+$('numClear').onclick = () => { set(numCtx.d, numCtx.h.id, 0); $('dlgNum').close(); };
+$('numCancel').onclick = () => $('dlgNum').close();
+$('numVal').addEventListener('keydown', e => { if (e.key === 'Enter') $('numSave').click(); });
+
+// Month nav
+$('prev').onclick = () => { view.setMonth(view.getMonth() - 1); render(); };
+$('next').onclick = () => { view.setMonth(view.getMonth() + 1); render(); };
+
+// Manage habits
+function renderList() {
+  $('habitList').innerHTML = db.habits.map((h, i) => `<div class="item"><span>${esc(h.name)} <small>${h.type === 'bool' ? 'yes/no' : 'number' + (h.goal ? ', goal ' + h.goal : '')}</small></span>
+    <button data-up="${i}" ${i ? '' : 'disabled'}>↑</button><button data-del="${h.id}">✕</button></div>`).join('') || '<p class="empty" style="padding:12px">None yet</p>';
+}
+$('manage').onclick = () => { renderList(); $('dlgManage').showModal(); };
+$('close').onclick = () => $('dlgManage').close();
+$('hType').onchange = () => { const n = $('hType').value === 'num'; $('goalLbl').hidden = $('hGoal').hidden = !n; };
+$('add').onclick = () => {
+  const name = $('hName').value.trim(); if (!name) return $('hName').focus();
+  const h = { id: Date.now().toString(36), name, type: $('hType').value };
+  const g = parseFloat($('hGoal').value); if (h.type === 'num' && g > 0) h.goal = g;
+  db.habits.push(h); save(); $('hName').value = ''; $('hGoal').value = ''; renderList(); render();
+};
+$('habitList').addEventListener('click', e => {
+  const del = e.target.dataset.del, up = e.target.dataset.up;
+  if (del) {
+    const h = db.habits.find(x => x.id === del);
+    if (!confirm(`Delete "${h.name}" and all its history?`)) return;
+    db.habits = db.habits.filter(x => x.id !== del);
+    for (const d in db.log) { delete db.log[d][del]; if (!Object.keys(db.log[d]).length) delete db.log[d]; }
+  } else if (up) { const i = +up; [db.habits[i - 1], db.habits[i]] = [db.habits[i], db.habits[i - 1]]; }
+  else return;
+  save(); renderList(); render();
+});
+
+// Backup
+$('export').onclick = () => {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([JSON.stringify(db, null, 1)], { type: 'application/json' }));
+  a.download = `habits-${todayIso()}.json`; a.click();
+};
+$('import').onclick = () => $('file').click();
+$('file').onchange = async e => {
+  const f = e.target.files[0]; if (!f) return;
+  try {
+    const d = JSON.parse(await f.text());
+    if (!d.habits || !d.log) throw 0;
+    if (!confirm('Replace current data with this backup?')) return;
+    db = d; save(); render();
+  } catch { alert('Not a valid backup file.'); }
+  e.target.value = '';
+};
+
+render();
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
+</script>
+</body>
+</html>
